@@ -52,8 +52,6 @@
     hvSelectedIds: new Set(),
     calendarMonth: { year: now.getFullYear(), month: now.getMonth() },
     ovStatusFilter: "all",
-    dashDateFrom: "",
-    dashDateTo: "",
   };
 
   let chartInstance = null;
@@ -173,8 +171,6 @@
     state.hvStatusFilter = "all";
     state.hvTablePage = 1;
     state.trackingTablePage = 1;
-    state.dashDateFrom = "";
-    state.dashDateTo = "";
     render();
   }
 
@@ -213,23 +209,23 @@
   // ---------- Filters ----------
 
   function renderFilters() {
-    const isSpecial = state.selectedNav === NAV_MAPPING || state.selectedNav === NAV_OVERVIEW;
-    const showFilters = !isSpecial && state.leads.length > 0;
+    const isMapping = state.selectedNav === NAV_MAPPING;
+    const showFilters = !isMapping && state.leads.length > 0;
     el("#filterBar").classList.toggle("hidden", !showFilters);
-    el("#subTabs").classList.toggle("hidden", !showFilters);
+    el("#subTabs").classList.toggle("hidden", !showFilters || state.selectedNav === NAV_OVERVIEW);
     if (!showFilters) return;
 
-    // Dashboard uses its own local date-range filter instead (different
-    // date dimension question than "which month was this lead created").
-    el("#monthFilterField").classList.toggle("hidden", state.selectedSubTab === "dashboard");
-    el("#dateRangeField").classList.toggle("hidden", state.selectedSubTab === "dashboard");
+    // Month + Date range apply everywhere. On the cross-area Overview only
+    // those two filters make sense, so the rest of the bar is hidden.
+    const isOverview = state.selectedNav === NAV_OVERVIEW;
+    document.querySelectorAll("#filterBar [data-scope='area']").forEach((f) => f.classList.toggle("hidden", isOverview));
     el("#dateFromFilter").value = state.dateFrom;
     el("#dateToFilter").value = state.dateTo;
     // Home Visit tab's membership is driven by status (must be one of the
     // 3 HV pipeline stages) and has its own local status filter for that -
     // the global Status filter would otherwise always show zero results.
     // Same for the status-based tabs: their statuses are fixed by the tab.
-    el("#statusFilterField").classList.toggle("hidden", state.selectedSubTab in STATUS_TABS);
+    el("#statusFilterField").classList.toggle("hidden", isOverview || state.selectedSubTab in STATUS_TABS);
 
     const monthSel = el("#monthFilter");
     const currentMonth = state.selectedMonth;
@@ -441,15 +437,21 @@
 
   // ---------- Content ----------
 
+  // Shared Month + Date range filter (on created date) used by every view.
+  function inDateFilter(l) {
+    if (state.selectedMonth !== "all" && l.created_month !== state.selectedMonth) return false;
+    if (state.dateFrom && l.created_date < state.dateFrom) return false;
+    if (state.dateTo && l.created_date > state.dateTo) return false;
+    return true;
+  }
+
   // tabKey: a STATUS_TABS key to restrict to that tab's statuses, or null
   // for the All Leads tab (which honours the top Status filter instead).
   function leadsForView(tabKey = null) {
     return state.leads.filter((l) => {
       if (l.area !== state.selectedNav) return false;
       if (tabKey && !inStatusTab(l, tabKey)) return false;
-      if (state.selectedMonth !== "all" && l.created_month !== state.selectedMonth) return false;
-      if (state.dateFrom && l.created_date < state.dateFrom) return false;
-      if (state.dateTo && l.created_date > state.dateTo) return false;
+      if (!inDateFilter(l)) return false;
       if (state.selectedCampaign !== "all" && l.campaign_name !== state.selectedCampaign) return false;
       if (state.selectedAdName !== "all" && l.ad_name !== state.selectedAdName) return false;
       if (!tabKey && state.selectedStatuses.length && !hasAnyStatus(l, state.selectedStatuses)) return false;
@@ -470,9 +472,7 @@
     return state.leads.filter((l) => {
       if (l.area !== state.selectedNav) return false;
       if (!inStatusTab(l, "homevisit")) return false;
-      if (state.selectedMonth !== "all" && l.created_month !== state.selectedMonth) return false;
-      if (state.dateFrom && l.created_date < state.dateFrom) return false;
-      if (state.dateTo && l.created_date > state.dateTo) return false;
+      if (!inDateFilter(l)) return false;
       if (state.selectedCampaign !== "all" && l.campaign_name !== state.selectedCampaign) return false;
       if (state.selectedAdName !== "all" && l.ad_name !== state.selectedAdName) return false;
       if (state.selectedSalesPersons.length && !state.selectedSalesPersons.includes(l.sales_person || "")) return false;
@@ -524,9 +524,7 @@
 
   const CAMPAIGN_COLORS = ["#6D28D9", "#A78BFA", "#4C1D95", "#8B5CF6", "#C4B5FD", "#7C3AED"];
 
-  // Dashboard uses its own date-range period (a different question than
-  // "which month was this lead created", the global Month filter) but
-  // still respects the shared Campaign/Status filters.
+  // Dashboard respects every shared filter, including Month / Date range.
   function leadsForDashboard() {
     return leadsForArea().filter((l) => {
       if (state.selectedCampaign !== "all" && l.campaign_name !== state.selectedCampaign) return false;
@@ -534,34 +532,17 @@
       if (state.selectedStatuses.length && !hasAnyStatus(l, state.selectedStatuses)) return false;
       if (state.selectedSalesPersons.length && !state.selectedSalesPersons.includes(l.sales_person || "")) return false;
       if (!leadMatchesSearch(l, state.searchQuery)) return false;
-      if (state.dashDateFrom && l.created_date < state.dashDateFrom) return false;
-      if (state.dashDateTo && l.created_date > state.dashDateTo) return false;
+      if (!inDateFilter(l)) return false;
       return true;
     });
   }
 
   function dashboardPeriodLabel() {
-    if (!state.dashDateFrom && !state.dashDateTo) return "All time";
-    if (state.dashDateFrom && state.dashDateTo) return `${state.dashDateFrom} to ${state.dashDateTo}`;
-    if (state.dashDateFrom) return `From ${state.dashDateFrom}`;
-    return `Through ${state.dashDateTo}`;
-  }
-
-  function buildDashboardDateRangeField() {
-    const fromInput = create("input", { type: "date", value: state.dashDateFrom });
-    const toInput = create("input", { type: "date", value: state.dashDateTo });
-    fromInput.addEventListener("change", () => { state.dashDateFrom = fromInput.value; renderContent(); });
-    toInput.addEventListener("change", () => { state.dashDateTo = toInput.value; renderContent(); });
-
-    return create("div", { class: "hv-filter-row" }, [
-      create("div", { class: "filter-field" }, [create("label", {}, [text("From")]), fromInput]),
-      create("div", { class: "filter-field" }, [create("label", {}, [text("To")]), toInput]),
-      create("a", {
-        href: "#",
-        class: "filter-clear",
-        onclick: (e) => { e.preventDefault(); state.dashDateFrom = ""; state.dashDateTo = ""; renderContent(); },
-      }, [text("Clear")]),
-    ]);
+    if (state.dateFrom && state.dateTo) return `${state.dateFrom} to ${state.dateTo}`;
+    if (state.dateFrom) return `From ${state.dateFrom}`;
+    if (state.dateTo) return `Through ${state.dateTo}`;
+    if (state.selectedMonth !== "all") return monthLabel(state.selectedMonth);
+    return "All time";
   }
 
   function computeDashboardSummary(leads) {
@@ -724,7 +705,6 @@
     const summary = computeDashboardSummary(leads);
     const summaryPanel = create("div", { class: "panel" }, [
       create("h3", {}, [text(`Summary — ${dashboardPeriodLabel()}`)]),
-      buildDashboardDateRangeField(),
       create("div", { class: "kpi-grid" }, [
         buildKpiCard(String(summary.leadsGenerated), "Leads Generated"),
         buildKpiCard(String(summary.hvBooked), "HV Booked"),
@@ -1749,6 +1729,7 @@
     const content = el("#content");
 
     const filtered = state.leads.filter((l) => {
+      if (!inDateFilter(l)) return false;
       if (state.ovStatusFilter !== "all" && !hasStatus(l, state.ovStatusFilter)) return false;
       return true;
     });
