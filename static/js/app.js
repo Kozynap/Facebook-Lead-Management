@@ -413,12 +413,14 @@
   const inStatusTab = (lead, tabKey) => STATUS_TABS[tabKey].statuses.includes(primaryStatus(lead));
 
   function renderSubTabBar() {
-    const areaLeads = state.selectedNav ? leadsForArea() : [];
+    const hasNav = state.selectedNav && state.selectedNav !== NAV_MAPPING && state.selectedNav !== NAV_OVERVIEW;
     document.querySelectorAll("#subTabs .tab-btn").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.subtab === state.selectedSubTab);
       const key = btn.dataset.subtab;
       if (btn.dataset.label && key !== "dashboard") {
-        const n = STATUS_TABS[key] ? areaLeads.filter((l) => inStatusTab(l, key)).length : areaLeads.length;
+        // Counts follow the active filters (month/date range/campaign/...),
+        // so they always match what the tab would list.
+        const n = !hasNav ? 0 : leadsForView(STATUS_TABS[key] ? key : null).length;
         btn.textContent = `${btn.dataset.label} (${n})`;
       }
     });
