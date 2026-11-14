@@ -522,7 +522,7 @@
 
   // ---------- Dashboard sub-tab (overall view for the current area) ----------
 
-  const CAMPAIGN_COLORS = ["#BB4B25", "#5C7A52", "#A6771F", "#AB4230", "#8A3A1E", "#726C62"];
+  const CAMPAIGN_COLORS = ["#6D28D9", "#A78BFA", "#4C1D95", "#8B5CF6", "#C4B5FD", "#7C3AED"];
 
   // Dashboard uses its own date-range period (a different question than
   // "which month was this lead created", the global Month filter) but
@@ -664,7 +664,7 @@
           const value = dataset.data[i];
           if (value === null || value === undefined) return;
           ctx.save();
-          ctx.fillStyle = "#1C1A17";
+          ctx.fillStyle = "#111827";
           ctx.font = "600 11px 'IBM Plex Mono', monospace";
           ctx.textAlign = "center";
           ctx.textBaseline = "bottom";
@@ -698,17 +698,17 @@
           legend: {
             display: datasets.length > 1,
             position: "top",
-            labels: { font: { family: "'Inter', sans-serif", size: 11 }, color: "#726C62", boxWidth: 12 },
+            labels: { font: { family: "'Inter', sans-serif", size: 11 }, color: "#4B5563", boxWidth: 12 },
           },
         },
         scales: {
           y: {
             beginAtZero: true,
-            ticks: { precision: 0, font: monoFont, color: "#726C62" },
-            grid: { color: "#E1D8C5" },
+            ticks: { precision: 0, font: monoFont, color: "#4B5563" },
+            grid: { color: "#DDD6FE" },
           },
           x: {
-            ticks: { autoSkip: false, maxRotation: 45, minRotation: 0, font: { family: "'Inter', sans-serif", size: 11 }, color: "#726C62" },
+            ticks: { autoSkip: false, maxRotation: 45, minRotation: 0, font: { family: "'Inter', sans-serif", size: 11 }, color: "#4B5563" },
             grid: { display: false },
           },
         },
@@ -782,7 +782,7 @@
         datasets: [{
           label: "Leads",
           data: rows.map(([, count]) => count),
-          backgroundColor: "#BB4B25",
+          backgroundColor: "#6D28D9",
           borderRadius: 1,
           maxBarThickness: 44,
         }],
@@ -794,11 +794,11 @@
         scales: {
           y: {
             beginAtZero: true,
-            ticks: { precision: 0, font: monoFont, color: "#726C62" },
-            grid: { color: "#E1D8C5" },
+            ticks: { precision: 0, font: monoFont, color: "#4B5563" },
+            grid: { color: "#DDD6FE" },
           },
           x: {
-            ticks: { autoSkip: false, maxRotation: 45, minRotation: 0, font: { family: "'Inter', sans-serif", size: 11 }, color: "#726C62" },
+            ticks: { autoSkip: false, maxRotation: 45, minRotation: 0, font: { family: "'Inter', sans-serif", size: 11 }, color: "#4B5563" },
             grid: { display: false },
           },
         },
