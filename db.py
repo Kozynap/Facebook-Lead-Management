@@ -40,7 +40,7 @@ def normalize_status(value, default=None):
 # Visit tab - membership is driven by the main status, not a separate field.
 HV_PIPELINE_STATUSES = ["Home Visit Booked", "Home Visit Done", "Home Visit Done and Paid"]
 
-AREAS = ["North Bengal", "South Bengal", "North East"]
+AREAS = ["North Bengal", "South Bengal", "Kolkata", "North East"]
 
 SALES_PERSONS = [
     "Abhishek", "Aditya", "Chinmoy", "Dipankar", "Gourav", "Joydip",
