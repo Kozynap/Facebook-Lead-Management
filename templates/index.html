@@ -8,10 +8,10 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,340..600&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}?v={{ css_version }}">
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" integrity="sha384-NrKB+u6Ts6AtkIhwPixiKTzgSKNblyhlk0Sohlgar9UHUBzai/sgnNNWWd291xqt" crossorigin="anonymous"></script>
 </head>
 <body>
-<script>
+<script nonce="{{ csp_nonce }}">
   window.STATUS_OPTIONS = {{ status_options | tojson }};
   window.HV_PIPELINE_STATUSES = {{ hv_pipeline_statuses | tojson }};
   window.SALES_PERSONS = {{ sales_persons | tojson }};
@@ -46,7 +46,12 @@
           <div class="eyebrow">Book of Record</div>
           <h1 class="page-title" id="pageTitle">Facebook Leads</h1>
         </div>
-        <button id="uploadBtn" class="btn btn-primary">Upload ZIP files</button>
+        <div class="header-actions">
+          <button id="uploadBtn" class="btn btn-primary">Upload ZIP files</button>
+          <form method="post" action="{{ url_for('auth.logout') }}" class="logout-form">
+            <button type="submit" class="btn btn-outline">Log out</button>
+          </form>
+        </div>
       </div>
 
       <div class="kpi-grid">
@@ -136,6 +141,7 @@
     <h2>Upload lead exports</h2>
     <p class="modal-hint">Select one or more <code>.zip</code> files exported from Facebook Lead Ads. New leads are added and existing leads are refreshed — any Status/Remarks you've already set are kept.</p>
     <input type="file" id="zipInput" accept=".zip" multiple>
+    <input type="password" id="uploadCodeInput" class="modal-code-input upload-code-input" placeholder="Upload password" autocomplete="off">
     <div id="uploadResult" class="upload-result"></div>
     <div class="modal-actions">
       <button id="cancelUpload" class="btn btn-outline">Close</button>

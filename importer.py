@@ -116,7 +116,8 @@ def _normalize_row(raw_row):
     return rec
 
 
-def process_zip(file_bytes, filename, imported_at):
+def process_zip(file_bytes, filename, imported_at, on_inserted=None):
+    """`on_inserted(record, source_zip)` is called for every newly added lead."""
     stats = {"inserted": 0, "updated": 0, "skipped_rows": 0, "files_processed": 0, "errors": []}
 
     try:
@@ -152,8 +153,11 @@ def process_zip(file_bytes, filename, imported_at):
             if not rec["id"]:
                 stats["skipped_rows"] += 1
                 continue
-            result = db.upsert_lead(rec, imported_at, source_zip=f"{filename}::{name}")
+            source_zip = f"{filename}::{name}"
+            result = db.upsert_lead(rec, imported_at, source_zip=source_zip)
             stats[result] += 1
+            if result == "inserted" and on_inserted:
+                on_inserted(rec, source_zip)
 
     zf.close()
     return stats

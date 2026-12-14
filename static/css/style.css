@@ -226,6 +226,53 @@ a { color: inherit; }
 .btn-outline { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
 .btn-outline:hover { background: var(--ink); color: var(--paper); }
 
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.logout-form { margin: 0; }
+
+/* ---------- Login page ---------- */
+
+.login-shell {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.login-card {
+  width: min(380px, 100%);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 32px 28px;
+}
+.login-field { display: flex; flex-direction: column; gap: 6px; margin-top: 20px; }
+.login-field label {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--subink);
+}
+.login-field input {
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  font-family: var(--font-sans);
+  font-size: 15px;
+  color: var(--ink);
+  padding: 6px 2px 8px;
+  border-radius: 0;
+}
+.login-field input:focus { outline: none; border-bottom-color: var(--brand); }
+.login-error {
+  margin-top: 20px;
+  padding: 8px 10px;
+  font-size: 13px;
+  color: var(--brick);
+  background: var(--brick-bg);
+}
+.login-card .btn { width: 100%; margin-top: 26px; }
+
 /* ---------- KPI grid ---------- */
 
 .kpi-grid {
@@ -958,6 +1005,7 @@ table.data-table td.phone-cell { font-family: var(--font-mono); }
   color: var(--ink);
 }
 .modal-code-input:focus { outline: none; border-bottom-color: var(--brand); }
+.upload-code-input { margin-top: 16px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 
 .upload-result { margin-top: 16px; font-size: 13px; font-family: var(--font-sans); }

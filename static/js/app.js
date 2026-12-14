@@ -100,8 +100,15 @@
     return STATUS_OPTIONS[0];
   }
 
+  function leaveIfSessionExpired(res) {
+    if (res.status !== 401) return;
+    window.location.assign("/login");
+    throw new Error("Your session expired. Please log in again.");
+  }
+
   async function fetchJSON(url, opts) {
     const res = await fetch(url, opts);
+    leaveIfSessionExpired(res);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `Request failed (${res.status})`);
@@ -926,6 +933,7 @@
   // Shared by every "download code" flow - turns an xlsx response into a
   // saved file, using the server's suggested filename when present.
   async function downloadFileFromResponse(res, fallbackFilename) {
+    leaveIfSessionExpired(res);
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(body.error || `Request failed (${res.status})`);
@@ -1884,11 +1892,13 @@
     const cancelBtn = el("#cancelUpload");
     const submitBtn = el("#submitUpload");
     const input = el("#zipInput");
+    const codeInput = el("#uploadCodeInput");
     const resultBox = el("#uploadResult");
 
     openBtn.addEventListener("click", () => {
       resultBox.innerHTML = "";
       input.value = "";
+      codeInput.value = "";
       modal.classList.remove("hidden");
     });
     cancelBtn.addEventListener("click", () => modal.classList.add("hidden"));
@@ -1899,8 +1909,13 @@
         resultBox.innerHTML = '<div class="err">Choose at least one .zip file first.</div>';
         return;
       }
+      if (!codeInput.value.trim()) {
+        resultBox.innerHTML = '<div class="err">Enter the upload password first.</div>';
+        return;
+      }
       const formData = new FormData();
       [...input.files].forEach((f) => formData.append("files", f));
+      formData.append("code", codeInput.value);
 
       submitBtn.disabled = true;
       submitBtn.textContent = "Uploading…";
@@ -1913,6 +1928,7 @@
           html += `<div class="err">Some files had issues:<ul>${stats.errors.map((e) => `<li>${escapeHTML(e)}</li>`).join("")}</ul></div>`;
         }
         resultBox.innerHTML = html;
+        codeInput.value = "";
         await loadAll();
       } catch (err) {
         resultBox.innerHTML = `<div class="err">Upload failed: ${escapeHTML(err.message)}</div>`;

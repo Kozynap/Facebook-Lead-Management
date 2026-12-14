@@ -13,4 +13,13 @@ uploads/*
 # Admin/download codes - never commit real secrets
 admin_code.txt
 download_code.txt
+upload_code.txt
 area_code_*.txt
+
+# Login hash, session key and Google Sheet secret - never commit
+login_credentials.json
+secret_key.txt
+sheets_log.json
+
+# Pre-cleanup database backups hold real customer PII
+data/backups/

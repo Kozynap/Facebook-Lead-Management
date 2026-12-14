@@ -5,9 +5,12 @@ that already exists updates its descriptive fields but never touches
 `status` / `remarks` — those are only ever changed by the user in the UI.
 """
 
+import json
 import os
 import sqlite3
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Iterable, List, Optional, Sequence, Tuple
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DB_PATH = os.path.join(BASE_DIR, "data", "leads.db")
@@ -116,6 +119,7 @@ def init_db():
     """)
     conn.execute("CREATE INDEX IF NOT EXISTS idx_leads_month ON leads(created_month)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_leads_campaign ON leads(campaign_name)")
+    _ensure_outbox_table(conn)
 
     # Migrate older databases created before these columns existed.
     cols = [r["name"] for r in conn.execute("PRAGMA table_info(leads)").fetchall()]
@@ -238,11 +242,35 @@ def get_all_leads():
         conn.close()
 
 
-def update_lead(lead_id, status=None, remarks=None, home_visit_date=None,
-                sales_person=None, increment_attempts=False, decrement_attempts=False,
-                sales_value=UNSET, model_name=None):
+AUDITED_FIELDS = ("status", "remarks", "attempts", "home_visit_date", "sales_person", "sales_value", "model_name")
+
+
+@dataclass(frozen=True)
+class FieldChange:
+    field: str
+    old: object
+    new: object
+
+
+@dataclass(frozen=True)
+class LeadUpdate:
+    lead: dict
+    lead_name: str
+    changes: List[FieldChange]
+
+
+def update_lead(lead_id, *args, **kwargs):
+    """Same as apply_lead_update but returns only the updated lead (or None)."""
+    result = apply_lead_update(lead_id, *args, **kwargs)
+    return result.lead if result else None
+
+
+def apply_lead_update(lead_id, status=None, remarks=None, home_visit_date=None,
+                      sales_person=None, increment_attempts=False, decrement_attempts=False,
+                      sales_value=UNSET, model_name=None) -> Optional[LeadUpdate]:
     """Update status/remarks/home-visit-date/sales-person/sales-value/model
-    for a lead. `attempts` is a manual counter: it only moves when
+    for a lead and report exactly which fields changed (old -> new).
+    `attempts` is a manual counter: it only moves when
     increment_attempts or decrement_attempts is True (the user clicked the
     "+"/"-" button), never automatically on a status change, and never
     drops below zero. `sales_value` defaults to the UNSET sentinel (rather
@@ -250,8 +278,10 @@ def update_lead(lead_id, status=None, remarks=None, home_visit_date=None,
     passing None."""
     conn = _connect()
     try:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM leads WHERE id = ?", (lead_id,)).fetchone()
         if row is None:
+            conn.rollback()
             return None
 
         sets, values = [], []
@@ -283,13 +313,87 @@ def update_lead(lead_id, status=None, remarks=None, home_visit_date=None,
         if sets:
             values.append(lead_id)
             conn.execute(f"UPDATE leads SET {', '.join(sets)} WHERE id = ?", values)
-            conn.commit()
 
-        row = conn.execute(
+        after = conn.execute(
             "SELECT id, status, remarks, attempts, home_visit_date, sales_person, "
             "sales_value, model_name FROM leads WHERE id = ?", (lead_id,)
         ).fetchone()
-        return dict(row)
+        conn.commit()
+        changes = [FieldChange(name, row[name], after[name])
+                   for name in AUDITED_FIELDS if row[name] != after[name]]
+        return LeadUpdate(lead=dict(after), lead_name=row["full_name"] or "", changes=changes)
+    finally:
+        conn.close()
+
+
+def _ensure_outbox_table(conn):
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sheet_outbox (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            created_at TEXT NOT NULL,
+            tab TEXT NOT NULL,
+            row_json TEXT NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT
+        )
+    """)
+
+
+def enqueue_sheet_rows(entries: Iterable[Tuple[str, Sequence]], conn=None) -> int:
+    """Queue (tab, cells) rows for the Google Sheet log. They stay in this
+    table until a flush confirms delivery. Pass `conn` to join a caller's
+    transaction (the caller then commits)."""
+    owns_connection = conn is None
+    conn = conn or _connect()
+    try:
+        _ensure_outbox_table(conn)
+        now = datetime.now(timezone.utc).isoformat()
+        rows = [(now, tab, json.dumps(list(cells), ensure_ascii=False, default=str)) for tab, cells in entries]
+        conn.executemany("INSERT INTO sheet_outbox (created_at, tab, row_json) VALUES (?, ?, ?)", rows)
+        if owns_connection:
+            conn.commit()
+        return len(rows)
+    finally:
+        if owns_connection:
+            conn.close()
+
+
+def fetch_outbox_batch(limit: int) -> List[Tuple[int, str, list]]:
+    conn = _connect()
+    try:
+        rows = conn.execute(
+            "SELECT id, tab, row_json FROM sheet_outbox ORDER BY id LIMIT ?", (limit,)
+        ).fetchall()
+        return [(r["id"], r["tab"], json.loads(r["row_json"])) for r in rows]
+    finally:
+        conn.close()
+
+
+def delete_outbox_rows(ids: Sequence[int]) -> None:
+    conn = _connect()
+    try:
+        with conn:
+            conn.executemany("DELETE FROM sheet_outbox WHERE id = ?", [(i,) for i in ids])
+    finally:
+        conn.close()
+
+
+def record_outbox_failure(ids: Sequence[int], message: str) -> None:
+    conn = _connect()
+    try:
+        with conn:
+            conn.executemany(
+                "UPDATE sheet_outbox SET attempts = attempts + 1, last_error = ? WHERE id = ?",
+                [(message[:300], i) for i in ids],
+            )
+    finally:
+        conn.close()
+
+
+def count_outbox_rows() -> int:
+    conn = _connect()
+    try:
+        return conn.execute("SELECT COUNT(*) FROM sheet_outbox").fetchone()[0]
     finally:
         conn.close()
 
@@ -394,9 +498,13 @@ def get_unassigned_campaign_count():
 
 
 def set_campaign_area(campaign_name, area):
-    """Assign a campaign to an area, or unassign it if area is falsy."""
+    """Assign a campaign to an area, or unassign it if area is falsy.
+    Returns the area it had before (None if it had none)."""
     conn = _connect()
     try:
+        previous = conn.execute(
+            "SELECT area FROM campaign_areas WHERE campaign_name = ?", (campaign_name,)
+        ).fetchone()
         if area:
             conn.execute(
                 "INSERT INTO campaign_areas (campaign_name, area) VALUES (?, ?) "
@@ -406,5 +514,6 @@ def set_campaign_area(campaign_name, area):
         else:
             conn.execute("DELETE FROM campaign_areas WHERE campaign_name = ?", (campaign_name,))
         conn.commit()
+        return previous["area"] if previous else None
     finally:
         conn.close()
