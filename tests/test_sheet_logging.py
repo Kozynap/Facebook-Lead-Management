@@ -79,8 +79,9 @@ class LeadChangeCaptureTests(DatabaseTestCase):
 class AuditRowTests(DatabaseTestCase):
     def test_lead_edit_row_contains_who_what_old_new(self):
         audit.record_lead_changes(ACTOR, db.apply_lead_update("l:1", status="Warm", remarks="hi"))
-        rows = self.outbox()
-        self.assertEqual(len(rows), 2)
+        everything = self.outbox()
+        rows = [entry for entry in everything if entry[1] == audit.CHANGE_LOG_TAB]
+        self.assertEqual((len(everything), len(rows)), (3, 2))
         for _, tab, cells in rows:
             self.assertEqual(tab, audit.CHANGE_LOG_TAB)
             self.assertEqual(len(cells), len(audit.CHANGE_LOG_HEADERS))
@@ -98,7 +99,15 @@ class AuditRowTests(DatabaseTestCase):
         row = audit.change_log_row(ACTOR, "x", now=__import__("datetime").datetime(2026, 12, 1, 19, 30, tzinfo=__import__("datetime").timezone.utc))
         self.assertEqual((row[1], row[2]), ("2026-12-01 19:30:00", "2026-12-02 01:00:00"))
 
-    def test_upload_logs_a_summary_and_a_backup_row_per_new_lead(self):
+    def test_an_edit_sends_the_clients_latest_row_to_the_leads_tab(self):
+        audit.record_lead_changes(ACTOR, db.apply_lead_update("l:1", status="Home Visit Booked"))
+        (row,) = [cells for _, tab, cells in self.outbox() if tab == audit.LEADS_TAB]
+        latest = dict(zip(audit.TAB_HEADERS[audit.LEADS_TAB], row))
+        self.assertEqual(len(row), len(audit.LEADS_TAB_COLUMNS))
+        self.assertEqual((latest["Lead ID"], latest["Full name"], latest["Status"], latest["Phone"]),
+                         ("l:1", "Asha Rao", "Home Visit Booked", "phone-l:1"))
+
+    def test_upload_logs_a_summary_and_a_leads_row_per_new_lead(self):
         summary = audit.UploadSummary("export.zip", inserted=2, updated=5, skipped_rows=1)
         audit.record_upload(ACTOR, [summary], [(lead_record("l:9"), "export.zip::a.csv"), (lead_record("l:10"), "export.zip::a.csv")])
         by_tab = {}
@@ -106,12 +115,9 @@ class AuditRowTests(DatabaseTestCase):
             by_tab.setdefault(tab, []).append(cells)
         self.assertEqual(len(by_tab[audit.CHANGE_LOG_TAB]), 1)
         self.assertIn("export.zip: 2 new, 5 refreshed, 1 skipped", by_tab[audit.CHANGE_LOG_TAB][0][11])
-        backups = by_tab[audit.LEADS_BACKUP_TAB]
-        self.assertEqual(len(backups), 2)
-        self.assertEqual(len(backups[0]), len(audit.LEADS_BACKUP_HEADERS))
-        self.assertEqual(backups[0][2], "export.zip::a.csv")
-        self.assertEqual(backups[0][3 + db.LEAD_FIELDS.index("id")], "l:9")
-        self.assertEqual(backups[0][3 + len(db.LEAD_FIELDS)], "New")
+        added = [dict(zip(audit.TAB_HEADERS[audit.LEADS_TAB], cells)) for cells in by_tab[audit.LEADS_TAB]]
+        self.assertEqual([(row["Lead ID"], row["Status"], row["Attempts"]) for row in added],
+                         [("l:9", "New", "0"), ("l:10", "New", "0")])
 
     def test_campaign_area_change_is_logged_only_when_it_changes(self):
         audit.record_campaign_area_change(ACTOR, "Camp", None, "Kolkata")
@@ -245,7 +251,8 @@ class SyncerTests(DatabaseTestCase):
         self.reply = {"ok": True}
         self.settings = sheets_sync.SheetsSettings(GOOD_URL, GOOD_SECRET)
         self.syncer = sheets_sync.SheetsSyncer(lambda: self.settings, self.transport, lambda: self.now[0])
-        audit.record_lead_changes(ACTOR, db.apply_lead_update("l:1", status="Warm"))
+        row = audit.change_log_row(ACTOR, "lead_edit", "l:1", "Asha Rao", "status", "New", "Warm")
+        db.enqueue_sheet_rows([(audit.CHANGE_LOG_TAB, row)])
 
     def transport(self, url, body, timeout):
         self.sent.append((url, json.loads(body), timeout))

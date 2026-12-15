@@ -8,7 +8,6 @@ import urllib.error
 from unittest import mock
 
 import audit
-import backfill_leads_to_sheet as backfill
 import check_sheets_log
 import db
 import flush_sheet_log
@@ -180,51 +179,6 @@ class FlushSheetLogTests(DatabaseToolTestCase):
                            transport=mock.Mock(side_effect=AssertionError("must not be called")))
         self.assertEqual(code, flush_sheet_log.EXIT_OK)
         self.assertIn("nothing left", out)
-
-
-class BackfillTests(DatabaseToolTestCase):
-    def setUp(self):
-        super().setUp()
-        for number in range(3):
-            record = {field: f"{field}-{number}" for field in db.LEAD_FIELDS}
-            record["id"] = f"l:{number}"
-            db.upsert_lead(record, "2026-11-01T10:00:00+00:00", "old.zip::a.csv")
-        db.update_lead("l:1", status="Warm", remarks="called", sales_person="Abhishek")
-
-    def run_backfill(self, *args):
-        return run(backfill.main, "--db", self.db_path, *args)
-
-    def test_dry_run_queues_nothing(self):
-        code, out, _ = self.run_backfill()
-        self.assertEqual(code, backfill.EXIT_OK)
-        self.assertIn("Leads in database: 3", out)
-        self.assertEqual(db.count_outbox_rows(), 0)
-
-    def test_apply_queues_every_lead_with_current_work_fields(self):
-        code, _, _ = self.run_backfill("--apply")
-        self.assertEqual(code, backfill.EXIT_OK)
-        rows = {cells[3 + db.LEAD_FIELDS.index("id")]: cells for _, tab, cells in db.fetch_outbox_batch(100)}
-        self.assertEqual(set(rows), {"l:0", "l:1", "l:2"})
-        warm = rows["l:1"]
-        self.assertEqual(len(warm), len(audit.LEADS_BACKUP_HEADERS))
-        self.assertEqual(warm[0], "backfill-l:1")
-        self.assertEqual(warm[2], "old.zip::a.csv")
-        work = dict(zip(audit.LEADS_BACKUP_HEADERS[3 + len(db.LEAD_FIELDS):], warm[3 + len(db.LEAD_FIELDS):]))
-        self.assertEqual((work["Status"], work["Remarks"], work["Called by"]), ("Warm", "called", "Abhishek"))
-
-    def test_running_twice_is_refused_unless_forced(self):
-        self.run_backfill("--apply")
-        code, _, err = self.run_backfill("--apply")
-        self.assertEqual(code, backfill.EXIT_ALREADY_DONE)
-        self.assertIn("--force", err)
-        self.assertEqual(db.count_outbox_rows(), 3)
-        self.assertEqual(self.run_backfill("--apply", "--force")[0], backfill.EXIT_OK)
-        self.assertEqual(db.count_outbox_rows(), 6)
-
-    def test_missing_database_is_reported(self):
-        code, _, err = run(backfill.main, "--db", os.path.join(self._dir.name, "nope.db"))
-        self.assertEqual(code, backfill.EXIT_USAGE)
-        self.assertIn("not found", err)
 
 
 if __name__ == "__main__":

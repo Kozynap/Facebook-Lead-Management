@@ -1,6 +1,6 @@
-"""Builds Google Sheet log rows for every data change and queues them in the outbox.
+"""Builds Google Sheet rows for every data change and queues them in the outbox.
 
-Rows are only ever appended; nothing here reads from or edits the sheet.
+Change Log rows are appended; a Leads row replaces that lead's old row.
 """
 
 import logging
@@ -14,7 +14,7 @@ import db
 logger = logging.getLogger(__name__)
 
 CHANGE_LOG_TAB = "Change Log"
-LEADS_BACKUP_TAB = "Leads Backup"
+LEADS_TAB = "Leads"
 CHANGE_LOG_HEADERS = [
     "Event ID", "Time (UTC)", "Time (IST)", "User", "IP address", "Action",
     "Lead ID", "Lead name", "Field", "Old value", "New value", "Details",
@@ -24,12 +24,16 @@ WORK_FIELDS = [
     ("home_visit_date", "Home visit date"), ("sales_person", "Called by"),
     ("sales_value", "Sales value"), ("model_name", "Model name"),
 ]
-LEADS_BACKUP_HEADERS = (
-    ["Event ID", "Recorded at (UTC)", "Source ZIP"] + list(db.LEAD_FIELDS) + [label for _, label in WORK_FIELDS]
+LEADS_TAB_COLUMNS = (
+    [("id", "Lead ID"), ("full_name", "Full name"), ("phone", "Phone")]
+    + WORK_FIELDS
+    + [("status_updated_at", "Status updated at"), ("created_time", "Created"),
+       ("campaign_name", "Campaign"), ("ad_name", "Ad name"),
+       ("email", "Email"), ("street_address", "Street address")]
 )
 TAB_HEADERS: Dict[str, List[str]] = {
     CHANGE_LOG_TAB: CHANGE_LOG_HEADERS,
-    LEADS_BACKUP_TAB: LEADS_BACKUP_HEADERS,
+    LEADS_TAB: [label for _, label in LEADS_TAB_COLUMNS],
 }
 INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
 Entry = Tuple[str, List[str]]
@@ -76,15 +80,13 @@ def change_log_row(actor: Actor, action: str, lead_id: str = "", lead_name: str 
     ]
 
 
-def leads_backup_row(record: dict, source_zip: str, event_id: Optional[str] = None,
-                     recorded_at: Optional[datetime] = None) -> List[str]:
-    moment = recorded_at or _now()
-    work = {"status": db.DEFAULT_STATUS, "attempts": 0, **{k: record[k] for k, _ in WORK_FIELDS if k in record}}
-    return (
-        [event_id or uuid.uuid4().hex, moment.strftime("%Y-%m-%d %H:%M:%S"), source_zip]
-        + [cell(record.get(name)) for name in db.LEAD_FIELDS]
-        + [cell(work.get(name)) for name, _ in WORK_FIELDS]
-    )
+def lead_row(record: dict) -> List[str]:
+    values = {"status": db.DEFAULT_STATUS, "attempts": 0, **record}
+    return [cell(values.get(name)) for name, _ in LEADS_TAB_COLUMNS]
+
+
+def snapshot_table(records: Iterable[dict]) -> Dict[str, list]:
+    return {"headers": TAB_HEADERS[LEADS_TAB], "rows": [lead_row(record) for record in records]}
 
 
 def _enqueue_safely(entries: Sequence[Entry]) -> None:
@@ -96,6 +98,14 @@ def _enqueue_safely(entries: Sequence[Entry]) -> None:
         logger.exception("Could not queue %d Google Sheet log row(s); the change itself was saved", len(entries))
 
 
+def _current_lead_entries(lead_id: str) -> List[Entry]:
+    try:
+        return [(LEADS_TAB, lead_row(row)) for row in db.get_leads_for_snapshot(lead_id)]
+    except Exception:
+        logger.exception("Could not read lead %s for the Leads tab; the nightly refresh will catch up", lead_id)
+        return []
+
+
 def record_lead_changes(actor: Actor, update: db.LeadUpdate) -> None:
     lead_id = update.lead["id"]
     entries = [
@@ -103,6 +113,8 @@ def record_lead_changes(actor: Actor, update: db.LeadUpdate) -> None:
                                          change.field, change.old, change.new))
         for change in update.changes
     ]
+    if entries:
+        entries.extend(_current_lead_entries(lead_id))
     _enqueue_safely(entries)
 
 
@@ -113,10 +125,15 @@ def record_campaign_area_change(actor: Actor, campaign: str, old_area: Optional[
     _enqueue_safely([(CHANGE_LOG_TAB, row)])
 
 
+def record_backup_read(actor: Actor, lead_count: int, purpose: str) -> None:
+    row = change_log_row(actor, "backup_read", details=f"{lead_count} leads sent for the nightly {purpose}")
+    _enqueue_safely([(CHANGE_LOG_TAB, row)])
+
+
 def record_upload(actor: Actor, files: Iterable[UploadSummary], new_leads: Sequence[Tuple[dict, str]]) -> None:
     entries: List[Entry] = []
     for item in files:
         details = f"{item.filename}: {item.inserted} new, {item.updated} refreshed, {item.skipped_rows} skipped"
         entries.append((CHANGE_LOG_TAB, change_log_row(actor, "upload", details=details)))
-    entries.extend((LEADS_BACKUP_TAB, leads_backup_row(record, source_zip)) for record, source_zip in new_leads)
+    entries.extend((LEADS_TAB, lead_row(record)) for record, _ in new_leads)
     _enqueue_safely(entries)

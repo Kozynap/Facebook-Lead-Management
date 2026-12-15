@@ -24,7 +24,7 @@ SENSITIVE_PATHS = [
 CLOSED_API_REQUESTS = [
     ("GET", "/api/leads"), ("GET", "/api/meta"), ("GET", "/api/campaign-map"),
     ("POST", "/api/campaign-map"), ("POST", "/api/upload"), ("POST", "/api/export/tracking"),
-    ("POST", "/api/export/leads"), ("PATCH", "/api/leads/l:1"),
+    ("POST", "/api/export/leads"), ("PATCH", "/api/leads/l:1"), ("GET", "/api/backup/snapshot"), ("GET", "/api/backup/excel"),
 ]
 SECRET_CONTENT = re.compile(r"password_hash|import flask|from flask|SQLite format|pbkdf2", re.I)
 REDIRECT_CODES = (301, 302, 303, 307, 308)

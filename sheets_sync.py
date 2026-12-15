@@ -4,6 +4,7 @@ Rows are deleted from the local outbox only after Google confirms receipt, so a
 slow or unreachable Google never loses a log entry or slows the dashboard for long.
 """
 
+import hmac
 import json
 import logging
 import os
@@ -25,8 +26,8 @@ URL_ENV = "SHEETS_WEBHOOK_URL"
 SECRET_ENV = "SHEETS_WEBHOOK_SECRET"
 ALLOWED_HOST = "script.google.com"
 MIN_SECRET_LENGTH = 16
-BATCH_SIZE = 500
-REQUEST_TIMEOUT_SECONDS = 8
+BATCH_SIZE = 200
+REQUEST_TIMEOUT_SECONDS = 20
 MIN_SECONDS_BETWEEN_FLUSHES = 15
 FIRST_BACKOFF_SECONDS = 30
 MAX_BACKOFF_SECONDS = 900
@@ -105,6 +106,10 @@ class SheetsSyncer:
         self._last_check = float("-inf")
         self._next_attempt = 0.0
         self._failures = 0
+
+    def accepts_key(self, supplied: str) -> bool:
+        settings = self._load()
+        return settings is not None and hmac.compare_digest(supplied.encode("utf-8"), settings.secret.encode("utf-8"))
 
     def flush_if_due(self) -> Optional[FlushResult]:
         now = self._clock()

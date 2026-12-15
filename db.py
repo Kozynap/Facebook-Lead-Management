@@ -102,7 +102,9 @@ def init_db():
             status_updated_at TEXT,
             first_imported_at TEXT,
             last_seen_at TEXT,
-            source_zip TEXT
+            source_zip TEXT,
+            original_created_time TEXT,
+            original_created_month TEXT
         )
     """)
     conn.execute("""
@@ -135,6 +137,10 @@ def init_db():
         conn.execute("ALTER TABLE leads ADD COLUMN sales_value REAL")
     if "model_name" not in cols:
         conn.execute("ALTER TABLE leads ADD COLUMN model_name TEXT NOT NULL DEFAULT ''")
+    if "original_created_time" not in cols:
+        conn.execute("ALTER TABLE leads ADD COLUMN original_created_time TEXT")
+    if "original_created_month" not in cols:
+        conn.execute("ALTER TABLE leads ADD COLUMN original_created_month TEXT")
 
     # "Booked" (an older status value) is now split into the Home Visit
     # pipeline stages - the closest equivalent is "Home Visit Booked".
@@ -174,6 +180,13 @@ def month_label(created_month):
         return created_month
 
 
+def _update_clause(field):
+    """A re-uploaded old lead keeps its moved date."""
+    if field in ("created_time", "created_month"):
+        return f"{field} = CASE WHEN original_created_time IS NULL THEN ? ELSE {field} END"
+    return f"{field} = ?"
+
+
 def upsert_lead(record, imported_at, source_zip):
     """Insert a new lead, or update an existing one while preserving
     status/remarks. Returns 'inserted' or 'updated'."""
@@ -185,7 +198,7 @@ def upsert_lead(record, imported_at, source_zip):
         if exists:
             conn.execute(
                 f"""UPDATE leads SET
-                    {', '.join(f'{f} = ?' for f in LEAD_FIELDS if f != 'id')},
+                    {', '.join(_update_clause(f) for f in LEAD_FIELDS if f != 'id')},
                     last_seen_at = ?,
                     source_zip = ?
                 WHERE id = ?""",
@@ -238,6 +251,34 @@ def get_all_leads():
             d["created_date"] = _date_only(d["created_time"])
             leads.append(d)
         return leads
+    finally:
+        conn.close()
+
+
+def get_leads_for_snapshot(lead_id=None):
+    """One row per lead, for the sheet's Leads tab."""
+    only_one = "WHERE id = ?" if lead_id is not None else ""
+    conn = _connect()
+    try:
+        rows = conn.execute(f"""
+            SELECT id, full_name, phone, status, remarks, attempts, home_visit_date,
+                   sales_person, sales_value, model_name, status_updated_at,
+                   created_time, campaign_name, ad_name, email, street_address
+            FROM leads {only_one}
+            ORDER BY created_time DESC
+        """, (lead_id,) if lead_id is not None else ()).fetchall()
+        return [dict(row) for row in rows]
+    finally:
+        conn.close()
+
+
+def count_recent_status_changes():
+    """Leads whose status changed in the last 24 hours."""
+    conn = _connect()
+    try:
+        return conn.execute(
+            "SELECT COUNT(*) FROM leads WHERE datetime(status_updated_at) >= datetime('now', '-1 day')"
+        ).fetchone()[0]
     finally:
         conn.close()
 

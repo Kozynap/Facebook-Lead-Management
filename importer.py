@@ -16,6 +16,24 @@ from datetime import datetime
 import db
 
 SUPPORTED_EXTENSIONS = (".csv", ".tsv", ".txt", ".xlsx", ".xls")
+MAX_ZIP_ENTRIES = 1000
+MAX_UNPACKED_FILE_BYTES = 50 * 1024 * 1024
+MAX_UNPACKED_TOTAL_BYTES = 200 * 1024 * 1024
+
+
+class ArchiveTooLarge(ValueError):
+    """Stops ZIP bombs before anything is unpacked."""
+
+
+def check_archive_size(zf):
+    """zipfile never unpacks past a member's declared size, so these checks hold."""
+    members = zf.infolist()
+    if len(members) > MAX_ZIP_ENTRIES:
+        raise ArchiveTooLarge(f"has more than {MAX_ZIP_ENTRIES} files inside")
+    if any(member.file_size > MAX_UNPACKED_FILE_BYTES for member in members):
+        raise ArchiveTooLarge(f"contains a file larger than {MAX_UNPACKED_FILE_BYTES // (1024 * 1024)} MB unpacked")
+    if sum(member.file_size for member in members) > MAX_UNPACKED_TOTAL_BYTES:
+        raise ArchiveTooLarge(f"unpacks to more than {MAX_UNPACKED_TOTAL_BYTES // (1024 * 1024)} MB")
 
 # Canonical field -> accepted header aliases (checked case-insensitively).
 HEADER_ALIASES = {
@@ -72,6 +90,8 @@ def _parse_delimited(data):
 def _parse_xlsx(data):
     import openpyxl
 
+    with zipfile.ZipFile(io.BytesIO(data)) as inner:
+        check_archive_size(inner)
     wb = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
     ws = wb.worksheets[0]
     rows_iter = ws.iter_rows(values_only=True)
@@ -124,6 +144,12 @@ def process_zip(file_bytes, filename, imported_at, on_inserted=None):
         zf = zipfile.ZipFile(io.BytesIO(file_bytes))
     except zipfile.BadZipFile:
         stats["errors"].append(f"{filename}: not a valid ZIP file")
+        return stats
+    try:
+        check_archive_size(zf)
+    except ArchiveTooLarge as error:
+        zf.close()
+        stats["errors"].append(f"{filename}: rejected, it {error}")
         return stats
 
     for name in zf.namelist():

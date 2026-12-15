@@ -34,7 +34,8 @@ MAX_FAILED_LOGINS = 5
 LOGIN_LOCKOUT_SECONDS = 15 * 60
 MIN_PASSWORD_LENGTH = 10
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9._@-]{3,64}$")
-PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.logout", "static"})
+# Backup routes check their own key.
+PUBLIC_ENDPOINTS = frozenset({"auth.login", "auth.logout", "static", "api_backup_snapshot", "api_backup_excel"})
 SECRET_KEY_ENV = "APP_SECRET_KEY"
 DOWNLOAD_CODE_ENV = "DOWNLOAD_CODE"
 UPLOAD_CODE_ENV = "UPLOAD_CODE"
@@ -172,7 +173,7 @@ def _dummy_hash() -> str:
 
 def verify_login(credentials: Credentials, username: str, password: str) -> bool:
     username_ok = hmac.compare_digest(username.encode("utf-8"), credentials.username.encode("utf-8"))
-    # Hash a dummy on bad usernames so timing does not reveal them.
+    # Hash anyway so timing hides valid usernames.
     hash_to_check = credentials.password_hash if username_ok else _dummy_hash()
     return check_password_hash(hash_to_check, password) and username_ok
 
@@ -223,7 +224,7 @@ def upload_code_matches(settings: AuthSettings, candidate: object) -> bool:
 
 
 def client_ip() -> str:
-    # The last hop is the one our own proxy added; earlier hops are spoofable.
+    # Only the last proxy hop is trustworthy.
     last_hop = request.headers.get("X-Forwarded-For", "").split(",")[-1].strip()
     return last_hop or request.remote_addr or "unknown"
 

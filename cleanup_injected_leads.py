@@ -84,9 +84,9 @@ def count_leads(conn: sqlite3.Connection) -> int:
     return conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0]
 
 
-def backup_database(db_path: str, backup_dir: str, now: datetime) -> str:
+def backup_database(db_path: str, backup_dir: str, now: datetime, label: str = "cleanup") -> str:
     os.makedirs(backup_dir, exist_ok=True)
-    target = os.path.join(backup_dir, f"leads-before-cleanup-{now.strftime('%Y%m%dT%H%M%SZ')}.db")
+    target = os.path.join(backup_dir, f"leads-before-{label}-{now.strftime('%Y%m%dT%H%M%S%fZ')}.db")
     if os.path.exists(target):
         raise FileExistsError(f"Backup already exists: {target}")
     source, destination = sqlite3.connect(db_path), sqlite3.connect(target)

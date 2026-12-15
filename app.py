@@ -1,12 +1,16 @@
 import io
+import math
 import os
 import re
 from datetime import datetime
 
 from flask import Flask, jsonify, render_template, request, send_file, session
 from openpyxl import Workbook
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Font
 from openpyxl.utils import get_column_letter
+from werkzeug.utils import secure_filename
 
 import audit
 import auth
@@ -19,6 +23,12 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 UPLOAD_DIR = os.path.join(BASE_DIR, "uploads")
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
+MAX_CAMPAIGN_CHARS = 500
+LEAD_TEXT_LIMITS = {
+    "status": 500, "remarks": 5000, "home_visit_date": 10,
+    "sales_person": 100, "model_name": 200,
+}
+XLSX_MIMETYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 AUTH_SETTINGS = auth.AuthSettings.for_directory(BASE_DIR)
 SHEETS_SYNCER = sheets_sync.SheetsSyncer(lambda: sheets_sync.load_settings(sheets_sync.settings_path(BASE_DIR)))
 
@@ -75,8 +85,34 @@ def upload_too_large(_error):
 
 
 def _json_body():
-    body = request.get_json(force=True, silent=True)
+    """Only real JSON requests; plain cross-site forms cannot send that."""
+    body = request.get_json(silent=True)
     return body if isinstance(body, dict) else {}
+
+
+def _text_field_error(body):
+    for key, limit in LEAD_TEXT_LIMITS.items():
+        value = body.get(key)
+        if value is not None and (not isinstance(value, str) or len(value) > limit):
+            return f"{key} must be text of at most {limit} characters."
+    return None
+
+
+def _parse_sales_value(body):
+    """Returns (value, error); value is db.UNSET when absent."""
+    if "sales_value" not in body:
+        return db.UNSET, None
+    raw = body.get("sales_value")
+    text = ("" if raw is None else str(raw)).strip().replace(",", "")
+    if text == "":
+        return None, None
+    try:
+        value = float(text)
+    except ValueError:
+        return None, "Sales value must be a number."
+    if not math.isfinite(value) or value < 0:
+        return None, "Sales value must be a non-negative number."
+    return value, None
 
 
 def _secret_rejection(noun, is_configured, matches):
@@ -146,6 +182,46 @@ def api_leads():
     return jsonify(db.get_all_leads())
 
 
+def _backup_key_rejection():
+    """The nightly Google jobs send a key, not a login."""
+    if SHEETS_SYNCER.accepts_key(request.headers.get("X-Backup-Key", "")):
+        return None
+    return jsonify({"error": "Authentication required."}), 401
+
+
+def _record_backup_read(lead_count, purpose):
+    audit.record_backup_read(audit.Actor("nightly backup", auth.client_ip()), lead_count, purpose)
+
+
+@app.route("/api/backup/snapshot")
+def api_backup_snapshot():
+    rejection = _backup_key_rejection()
+    if rejection:
+        return rejection
+    snapshot = audit.snapshot_table(db.get_leads_for_snapshot())
+    _record_backup_read(len(snapshot["rows"]), "sheet tab")
+    return jsonify(snapshot)
+
+
+@app.route("/api/backup/excel")
+def api_backup_excel():
+    """Attachment for the nightly email."""
+    rejection = _backup_key_rejection()
+    if rejection:
+        return rejection
+    leads = db.get_all_leads()
+    _record_backup_read(len(leads), "email")
+    response = send_file(
+        _build_client_tracking_workbook(leads),
+        as_attachment=True,
+        download_name="client-tracking.xlsx",
+        mimetype=XLSX_MIMETYPE,
+    )
+    response.headers["X-Lead-Count"] = str(len(leads))
+    response.headers["X-Status-Changes-24h"] = str(db.count_recent_status_changes())
+    return response
+
+
 @app.route("/api/campaign-map")
 def api_campaign_map_get():
     return jsonify(db.get_campaigns_with_area())
@@ -157,7 +233,7 @@ def api_campaign_map_set():
     campaign = body.get("campaign")
     area = body.get("area") or None
 
-    if not campaign:
+    if not isinstance(campaign, str) or not campaign or len(campaign) > MAX_CAMPAIGN_CHARS:
         return jsonify({"error": "campaign is required"}), 400
     if area is not None and area not in db.AREAS:
         return jsonify({"error": "Invalid area."}), 400
@@ -167,47 +243,64 @@ def api_campaign_map_set():
     return jsonify({"campaign": campaign, "area": area})
 
 
+def _excel_cell(sheet, value):
+    """Lead text like =HYPERLINK(...) must never run in Excel."""
+    if not isinstance(value, str):
+        return value
+    text = ILLEGAL_CHARACTERS_RE.sub("", value)
+    if not text.startswith("="):
+        return text
+    cell = WriteOnlyCell(sheet, value=text)
+    cell.data_type = "s"
+    return cell
+
+
+def _header_cell(sheet, title):
+    cell = WriteOnlyCell(sheet, value=title)
+    cell.font = Font(bold=True)
+    return cell
+
+
+def _tracking_row(lead):
+    return [
+        lead["created_date"], lead["phone"], lead["full_name"], lead["sales_person"],
+        lead["status"], f"Attempt {lead['attempts']}",
+        lead["home_visit_date"], _format_sales_value(lead["sales_value"]), lead["model_name"],
+        lead["remarks"],
+        lead["street_address"], lead["email"], lead["id"],
+    ]
+
+
+def _column_widths(headers, rows):
+    widths = [len(title) for title in headers]
+    for row in rows:
+        for index, value in enumerate(row):
+            widths[index] = max(widths[index], len(str(value or "")))
+    return [min(width + 2, 45) for width in widths]
+
+
 def _build_client_tracking_workbook(filtered):
-    """Shared xlsx builder for both export routes below - one filters
-    leads by area/month/campaign/status, the other by an explicit id
-    list, but the resulting sheet looks the same either way."""
+    """Shared xlsx builder for the downloads and the nightly email.
+    Write-only mode keeps memory low for tens of thousands of leads."""
     headers = [
         "Date", "Phone", "Full Name", "Called by", "Status", "Attempts Made",
         "Home Visit Date", "Sales Value (Rs)", "Model Name", "Remarks",
         "Street Address", "Email", "Customer ID",
     ]
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Client Tracking"
-    ws.append(headers)
-    for cell in ws[1]:
-        cell.font = Font(bold=True)
+    rows = [_tracking_row(lead) for lead in filtered]
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet("Client Tracking")
     ws.freeze_panes = "A2"
-
-    def row_values(l):
-        return [
-            l["created_date"], l["phone"], l["full_name"], l["sales_person"],
-            l["status"], f"Attempt {l['attempts']}",
-            l["home_visit_date"], _format_sales_value(l["sales_value"]), l["model_name"],
-            l["remarks"],
-            l["street_address"], l["email"], l["id"],
-        ]
-
-    for l in filtered:
-        ws.append(row_values(l))
-
-    widths = [len(h) for h in headers]
-    for l in filtered:
-        for i, val in enumerate(row_values(l)):
-            widths[i] = max(widths[i], len(str(val or "")))
-    for i, w in enumerate(widths, start=1):
-        ws.column_dimensions[get_column_letter(i)].width = min(w + 2, 45)
+    for index, width in enumerate(_column_widths(headers, rows), start=1):
+        ws.column_dimensions[get_column_letter(index)].width = width
+    ws.append([_header_cell(ws, title) for title in headers])
+    for row in rows:
+        ws.append([_excel_cell(ws, value) for value in row])
 
     buf = io.BytesIO()
     wb.save(buf)
     buf.seek(0)
     return buf
-
 
 @app.route("/api/export/tracking", methods=["POST"])
 def export_tracking():
@@ -249,7 +342,7 @@ def export_tracking():
         buf,
         as_attachment=True,
         download_name=filename,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        mimetype=XLSX_MIMETYPE,
     )
 
 
@@ -264,7 +357,10 @@ def export_leads():
     if rejection:
         return rejection
 
-    ids = set(body.get("ids") or [])
+    raw_ids = body.get("ids") or []
+    if not isinstance(raw_ids, list) or not all(isinstance(item, str) for item in raw_ids):
+        return jsonify({"error": "ids must be a list of lead IDs."}), 400
+    ids = set(raw_ids)
     leads = db.get_all_leads()
     filtered = [l for l in leads if l["id"] in ids]
 
@@ -277,7 +373,7 @@ def export_leads():
         buf,
         as_attachment=True,
         download_name=filename,
-        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        mimetype=XLSX_MIMETYPE,
     )
 
 
@@ -308,7 +404,7 @@ def api_upload():
 
         data = f.read()
 
-        safe_name = f"{imported_at.replace(':', '-')}__{os.path.basename(f.filename)}"
+        safe_name = f"{imported_at.replace(':', '-')}__{secure_filename(f.filename) or 'upload.zip'}"
         with open(os.path.join(UPLOAD_DIR, safe_name), "wb") as out:
             out.write(data)
 
@@ -332,13 +428,16 @@ def api_upload():
 @app.route("/api/leads/<path:lead_id>", methods=["PATCH"])
 def api_update_lead(lead_id):
     body = _json_body()
+    text_error = _text_field_error(body)
+    if text_error:
+        return jsonify({"error": text_error}), 400
     status = body.get("status")
     remarks = body.get("remarks")
     home_visit_date = body.get("home_visit_date")
     sales_person = body.get("sales_person")
     model_name = body.get("model_name")
-    increment_attempts = bool(body.get("increment_attempts"))
-    decrement_attempts = bool(body.get("decrement_attempts"))
+    increment_attempts = body.get("increment_attempts") is True
+    decrement_attempts = body.get("decrement_attempts") is True
 
     if status is not None:
         parts = [p.strip() for p in status.split(",") if p.strip()]
@@ -350,19 +449,9 @@ def api_update_lead(lead_id):
     if sales_person and sales_person not in db.SALES_PERSONS:
         return jsonify({"error": "Invalid value for Called by."}), 400
 
-    sales_value = db.UNSET
-    if "sales_value" in body:
-        raw = body.get("sales_value")
-        sv = ("" if raw is None else str(raw)).strip().replace(",", "")
-        if sv == "":
-            sales_value = None
-        else:
-            try:
-                sales_value = float(sv)
-            except ValueError:
-                return jsonify({"error": "Sales value must be a number."}), 400
-            if sales_value < 0:
-                return jsonify({"error": "Sales value must be a non-negative number."}), 400
+    sales_value, sales_error = _parse_sales_value(body)
+    if sales_error:
+        return jsonify({"error": sales_error}), 400
 
     update = db.apply_lead_update(
         lead_id, status=status, remarks=remarks,
@@ -378,4 +467,4 @@ def api_update_lead(lead_id):
 
 if __name__ == "__main__":
     app.config["SESSION_COOKIE_SECURE"] = False
-    app.run(debug=True, port=5000)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1", port=5000)

@@ -1,8 +1,8 @@
 """Send every queued log row to the Google Sheet right now.
 
-The website sends rows by itself while it is being used; run this after the
-one-time backfill, after a Google outage, or whenever the queue should drain
-immediately. Stops at the first failure and keeps unsent rows safely queued.
+The website sends rows by itself while it is being used; run this after a
+Google outage, or whenever the queue should drain immediately. Stops at the
+first failure and keeps unsent rows safely queued.
 """
 
 import argparse
