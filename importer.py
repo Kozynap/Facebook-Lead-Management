@@ -53,7 +53,11 @@ HEADER_ALIASES = {
     "full_name": ["full_name", "name"],
     "phone": ["phone", "phone_number"],
     "street_address": ["street_address", "address"],
+    "budget_expectation": ["budget_expectation", "budget expectation", "budget"],
+    "mattress_type": ["type_of_mattress_preferred", "mattress_type", "type_of_mattress", "mattress type", "type of mattress"],
 }
+# Facebook names custom-question columns after the question.
+HEADER_KEYWORDS = {"budget_expectation": "budget", "mattress_type": "mattress"}
 
 
 def _decode_bytes(data):
@@ -120,6 +124,11 @@ def _normalize_row(raw_row):
             v = raw_row.get(alias)
             if v:
                 return v.strip('"')
+        keyword = HEADER_KEYWORDS.get(field)
+        if keyword:
+            for header, v in raw_row.items():
+                if keyword in header and v:
+                    return v.strip('"')
         return ""
 
     rec = {field: get(field) for field in HEADER_ALIASES}

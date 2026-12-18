@@ -11,7 +11,7 @@
   ];
   const SALES_PERSONS = window.SALES_PERSONS || [
     "Abhishek", "Aditya", "Chinmoy", "Dipankar", "Gourav", "Joydip",
-    "Krishna", "Kuldeep", "Madhumita", "Oikantik", "Rajesh", "Sambhu",
+    "Krishna", "Madhumita", "Oikantik", "Rajesh", "Sambhu",
     "Samya", "Sarat", "Snehasish", "Sreerup", "Srijita", "Suman",
   ];
   const HV_PAGE_SIZE = 15;
@@ -860,16 +860,17 @@
   function buildLeadsDetailTable(leads) {
     const table = create("table", { class: "data-table" });
     table.appendChild(create("thead", {}, [
-      create("tr", {}, ["Date", "Full Name", "Phone", "Called by", "Status", "Home Visit Date"].map((h) => create("th", {}, [text(h)]))),
+      create("tr", {}, ["Date", "Full Name", "Budget", "Mattress Type", "Phone", "Called by", "Status", "Home Visit Date"].map((h) => create("th", {}, [text(h)]))),
     ]));
     const tbody = create("tbody");
     if (!leads.length) {
-      tbody.appendChild(create("tr", {}, [create("td", { colspan: "6" }, [text("No leads.")])]));
+      tbody.appendChild(create("tr", {}, [create("td", { colspan: "8" }, [text("No leads.")])]));
     }
     leads.forEach((l) => {
       tbody.appendChild(create("tr", {}, [
         create("td", { class: "num" }, [text(l.created_date)]),
         create("td", { class: "wrap" }, [text(l.full_name)]),
+        ...leadAnswerCells(l),
         create("td", {}, [buildPhoneLink(l.phone)]),
         create("td", {}, [text(l.sales_person || "No One")]),
         create("td", { class: "wrap" }, [text(l.status)]),
@@ -1010,9 +1011,9 @@
       mapsUrl: "https://www.google.com/maps/place/Kozynap/@22.5149439,88.3531081,17z/data=!3m1!4b1!4m6!3m5!1s0x3a027791e1d2ac51:0x7e5640b4c1c4c088!8m2!3d22.514939!4d88.355683!16s%2Fg%2F11qh2270g0?authuser=0&entry=ttu&g_ep=EgoyMDI2MDgzMC4wIKXMDSoASAFQAw%3D%3D",
     },
     "North Bengal": {
-      contact: "Joydip Dutta : 6293156150743",
-      location: "Kozynap Factory Outlet\nNepali Busty, Farabari, Sahudangi-Ashighar Rd, Binnaguri, West Bengal. Pin 734001",
-      mapsUrl: "https://www.google.com/maps/place/KOZYNAP+Factory+Outlet/@26.7225673,88.4841131,17z/data=!3m1!4b1!4m6!3m5!1s0x39e469a2412af36f:0xcf2e60499c9d17fc!8m2!3d26.7225625!4d88.486688!16s%2Fg%2F11qby0fl3r?entry=ttu&g_ep=EgoyMDI2MDgzMC4wIKXMDSoASAFQAw%3D%3D",
+      contact: "Joydip Dutta : 6293156150",
+      location: "Atmosphere by Beghraj P.S\nEastern Bypass, near Manokamna Flour Mills, Bhaktinagar, Siliguri, West Bengal 734004",
+      mapsUrl: "https://www.google.com/maps/search/?api=1&query=Kozynap%20Mattress&query_place_id=ChIJV8arFxRB5DkRBK-RiyaAVyY",
     },
     "North East": {
       contact: "Sarat Bose : 9123341583",
@@ -1111,6 +1112,10 @@
     const select = create("select", { class: "sales-person-select" });
     select.appendChild(create("option", { value: "" }, [text("No One")]));
     SALES_PERSONS.forEach((name) => select.appendChild(create("option", { value: name }, [text(name)])));
+    // Keep showing past callers removed from the list.
+    if (lead.sales_person && !SALES_PERSONS.includes(lead.sales_person)) {
+      select.appendChild(create("option", { value: lead.sales_person, disabled: "" }, [text(`${lead.sales_person} (removed)`)]));
+    }
     select.value = lead.sales_person || "";
     select.addEventListener("change", async () => {
       const newVal = select.value;
@@ -1304,10 +1309,28 @@
     ]);
   }
 
+  // Facebook stores chosen answers like "king_size".
+  function formAnswer(value) {
+    return (value || "").replace(/_/g, " ").trim() || "—";
+  }
+
+  const LEAD_ANSWER_COLUMNS = [
+    { key: "budget_expectation", label: "Budget", value: (l) => (l.budget_expectation || "").toLowerCase() },
+    { key: "mattress_type", label: "Mattress Type", value: (l) => (l.mattress_type || "").toLowerCase() },
+  ];
+
+  function leadAnswerCells(l) {
+    return [
+      create("td", { class: "wrap" }, [text(formAnswer(l.budget_expectation))]),
+      create("td", { class: "wrap" }, [text(formAnswer(l.mattress_type))]),
+    ];
+  }
+
   const TRACKING_COLUMNS = [
     { key: "created_date", label: "Date", value: (l) => l.created_date },
     { key: "phone", label: "Phone", value: (l) => cleanPhone(l.phone) },
     { key: "full_name", label: "Full Name", value: (l) => (l.full_name || "").toLowerCase() },
+    ...LEAD_ANSWER_COLUMNS,
     { key: "sales_person", label: "Called by", value: (l) => (l.sales_person || "").toLowerCase() },
     { key: "status", label: "Status", value: (l) => STATUS_OPTIONS.indexOf(primaryStatus(l)) },
     { key: "attempts", label: "Attempts Made", value: (l) => l.attempts },
@@ -1351,7 +1374,7 @@
     ]));
     const tbody = create("tbody");
     if (!pageLeads.length) {
-      tbody.appendChild(create("tr", {}, [create("td", { colspan: "13" }, [text("No leads match this filter.")])]));
+      tbody.appendChild(create("tr", {}, [create("td", { colspan: "15" }, [text("No leads match this filter.")])]));
     }
 
     pageLeads.forEach((l) => {
@@ -1392,6 +1415,7 @@
         create("td", { class: "num" }, [text(l.created_date)]),
         create("td", { class: "phone-cell" }, [buildPhoneCell(l)]),
         create("td", { class: "wrap" }, [text(l.full_name)]),
+        ...leadAnswerCells(l),
         create("td", {}, [salesPersonSelect]),
         create("td", { class: "wrap" }, [statusCell]),
         attemptsCell,
@@ -1483,6 +1507,7 @@
     { key: "home_visit_date", label: "Home Visit Date", value: (l) => l.home_visit_date || "" },
     { key: "phone", label: "Phone", value: (l) => cleanPhone(l.phone) },
     { key: "full_name", label: "Client Name", value: (l) => (l.full_name || "").toLowerCase() },
+    ...LEAD_ANSWER_COLUMNS,
     { key: "sales_person", label: "Called by", value: (l) => (l.sales_person || "").toLowerCase() },
     { key: "status", label: "Status", value: (l) => STATUS_OPTIONS.indexOf(primaryStatus(l)) },
     { key: "sales_value", label: "Sales Value (Rs)", value: (l) => (l.sales_value === null || l.sales_value === undefined ? -1 : l.sales_value) },
@@ -1525,7 +1550,7 @@
     ]));
     const tbody = create("tbody");
     if (!pageLeads.length) {
-      tbody.appendChild(create("tr", {}, [create("td", { colspan: "12" }, [text("No leads match this filter.")])]));
+      tbody.appendChild(create("tr", {}, [create("td", { colspan: "14" }, [text("No leads match this filter.")])]));
     }
     pageLeads.forEach((l) => {
       const selectTd = buildRowSelectTd(l, selectedIds, (id, checked) => {
@@ -1542,6 +1567,7 @@
         create("td", {}, [dateInput]),
         create("td", { class: "phone-cell" }, [buildPhoneCell(l)]),
         create("td", { class: "wrap" }, [text(l.full_name)]),
+        ...leadAnswerCells(l),
         create("td", {}, [salesPersonSelect]),
         create("td", { class: "wrap" }, [statusCell]),
         create("td", {}, [salesValueInput]),

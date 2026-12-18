@@ -47,7 +47,7 @@ AREAS = ["North Bengal", "South Bengal", "Kolkata", "North East"]
 
 SALES_PERSONS = [
     "Abhishek", "Aditya", "Chinmoy", "Dipankar", "Gourav", "Joydip",
-    "Krishna", "Kuldeep", "Madhumita", "Oikantik", "Rajesh", "Sambhu",
+    "Krishna", "Madhumita", "Oikantik", "Rajesh", "Sambhu",
     "Samya", "Sarat", "Snehasish", "Sreerup", "Srijita", "Suman",
 ]
 
@@ -56,7 +56,10 @@ LEAD_FIELDS = [
     "ad_id", "ad_name", "adset_id", "adset_name",
     "campaign_id", "campaign_name", "form_id", "form_name",
     "is_organic", "platform", "email", "full_name", "phone", "street_address",
+    "budget_expectation", "mattress_type",
 ]
+# Kept when a later export lacks them.
+OPTIONAL_LEAD_FIELDS = ("budget_expectation", "mattress_type")
 
 MONTH_NAMES = [
     "January", "February", "March", "April", "May", "June",
@@ -104,7 +107,9 @@ def init_db():
             last_seen_at TEXT,
             source_zip TEXT,
             original_created_time TEXT,
-            original_created_month TEXT
+            original_created_month TEXT,
+            budget_expectation TEXT NOT NULL DEFAULT '',
+            mattress_type TEXT NOT NULL DEFAULT ''
         )
     """)
     conn.execute("""
@@ -141,6 +146,9 @@ def init_db():
         conn.execute("ALTER TABLE leads ADD COLUMN original_created_time TEXT")
     if "original_created_month" not in cols:
         conn.execute("ALTER TABLE leads ADD COLUMN original_created_month TEXT")
+    for column in OPTIONAL_LEAD_FIELDS:
+        if column not in cols:
+            conn.execute(f"ALTER TABLE leads ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
 
     # "Booked" (an older status value) is now split into the Home Visit
     # pipeline stages - the closest equivalent is "Home Visit Booked".
@@ -184,6 +192,8 @@ def _update_clause(field):
     """A re-uploaded old lead keeps its moved date."""
     if field in ("created_time", "created_month"):
         return f"{field} = CASE WHEN original_created_time IS NULL THEN ? ELSE {field} END"
+    if field in OPTIONAL_LEAD_FIELDS:
+        return f"{field} = COALESCE(NULLIF(?, ''), {field})"
     return f"{field} = ?"
 
 
@@ -239,6 +249,7 @@ def get_all_leads():
                    leads.status, leads.remarks, leads.attempts,
                    leads.home_visit_date, leads.sales_person,
                    leads.sales_value, leads.model_name,
+                   leads.budget_expectation, leads.mattress_type,
                    campaign_areas.area AS area
             FROM leads
             LEFT JOIN campaign_areas ON leads.campaign_name = campaign_areas.campaign_name
